@@ -19,7 +19,6 @@
     "@hono/node-server": "^2.1.13",
     "@hono/swagger-ui": "^0.5.2",
     "@hono/zod-openapi": "^1.1.4",
-    "@vercel/node": "^5.3.0",
     "dotenv": "^16.4.7",
     "hono": "^4.7.2",
     "ioredis": "^5.4.2",
