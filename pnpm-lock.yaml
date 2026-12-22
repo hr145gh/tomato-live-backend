@@ -8,12 +8,15 @@ importers:
 
   .:
     dependencies:
+      '@hono/node-server':
+        specifier: ^2.1.13
+        version: 2.1.13(hono@4.13.27)
       '@hono/swagger-ui':
         specifier: ^0.5.2
         version: 0.5.3(hono@4.13.27)
       '@hono/zod-openapi':
         specifier: ^1.1.4
-        version: 1.6.4(hono@4.13.27)(zod@3.25.76)
+        version: 1.6.4(hono@4.13.27)(zod@4.6.7)
       '@vercel/node':
         specifier: ^5.3.0
         version: 5.10.2(rollup@4.71.1)(supports-color@7.2.0)
@@ -26,12 +29,15 @@ importers:
       ioredis:
         specifier: ^5.4.2
         version: 5.11.1(supports-color@7.2.0)
+      jose:
+        specifier: ^6.0.8
+        version: 6.3.1
       pg:
         specifier: ^8.13.3
         version: 8.23.1
       zod:
-        specifier: ^3.24.2
-        version: 3.25.76
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@eslint/js':
         specifier: ^9.19.0
@@ -441,6 +447,12 @@ packages:
   '@fastify/busboy@2.1.1':
     resolution: {integrity: sha512-vBZP4NlzfOlerQTnba4aqZoMhE/a9HY7HRqoOPaETQcSQuWEIyZMHGfVu6w9wGtGK5fED5qRs2DteVCjOH60sA==}
     engines: {node: '>=14'}
+
+  '@hono/node-server@2.1.13':
+    resolution: {integrity: sha512-/GunSCimhJKMmv3jREzs5qk1DlWxjETtyxlqsQBSEsG7LUUeVpD2VEwrDsCqU4jdedRodnhJpOHW/64iugnQiw==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      hono: ^4 || ^5.0.0-0
 
   '@hono/swagger-ui@0.5.3':
     resolution: {integrity: sha512-Hn90DOOJ62ICJQplQvCDVpi9Jcn6EhtRaiffyJIS53wA5RmRLtMCDQGVc0bor8vQD7JIwpkweWjs+3cycp+IvA==}
@@ -1165,6 +1177,9 @@ packages:
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
+  jose@6.3.1:
+    resolution: {integrity: sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==}
+
   js-tokens@9.0.1:
     resolution: {integrity: sha512-mxa9E9ITFOt0ban3j6L5MpjwegGz6lBQmM1IJkWeBZGcMxto50+eWdjC/52xDbS2vy0k7vIMK0Fe2wfL9OQSpQ==}
 
@@ -1704,15 +1719,15 @@ packages:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
     engines: {node: '>=10'}
 
-  zod@3.25.76:
-    resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
 snapshots:
 
-  '@asteasolutions/zod-to-openapi@9.3.0(zod@3.25.76)':
+  '@asteasolutions/zod-to-openapi@9.3.0(zod@4.6.7)':
     dependencies:
       openapi3-ts: 4.6.3
-      zod: 3.25.76
+      zod: 4.6.7
 
   '@edge-runtime/format@2.2.1': {}
 
@@ -1930,22 +1945,26 @@ snapshots:
 
   '@fastify/busboy@2.1.1': {}
 
+  '@hono/node-server@2.1.13(hono@4.13.27)':
+    dependencies:
+      hono: 4.13.27
+
   '@hono/swagger-ui@0.5.3(hono@4.13.27)':
     dependencies:
       hono: 4.13.27
 
-  '@hono/zod-openapi@1.6.4(hono@4.13.27)(zod@3.25.76)':
+  '@hono/zod-openapi@1.6.4(hono@4.13.27)(zod@4.6.7)':
     dependencies:
-      '@asteasolutions/zod-to-openapi': 9.3.0(zod@3.25.76)
-      '@hono/zod-validator': 0.9.1(hono@4.13.27)(zod@3.25.76)
+      '@asteasolutions/zod-to-openapi': 9.3.0(zod@4.6.7)
+      '@hono/zod-validator': 0.9.1(hono@4.13.27)(zod@4.6.7)
       hono: 4.13.27
       openapi3-ts: 4.6.3
-      zod: 3.25.76
+      zod: 4.6.7
 
-  '@hono/zod-validator@0.9.1(hono@4.13.27)(zod@3.25.76)':
+  '@hono/zod-validator@0.9.1(hono@4.13.27)(zod@4.6.7)':
     dependencies:
       hono: 4.13.27
-      zod: 3.25.76
+      zod: 4.6.7
 
   '@humanfs/core@0.19.2':
     dependencies:
@@ -2711,6 +2730,8 @@ snapshots:
 
   isexe@2.0.0: {}
 
+  jose@6.3.1: {}
+
   js-tokens@9.0.1: {}
 
   js-yaml@4.3.3:
@@ -3197,4 +3218,4 @@ snapshots:
 
   yocto-queue@0.1.0: {}
 
-  zod@3.25.76: {}
+  zod@4.6.7: {}
