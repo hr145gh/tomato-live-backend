@@ -51,12 +51,12 @@ Rules from the brief:
 - Customers get rider location, status and an updating ETA in real time.
 - Support answers come from real order data through tool calls and never
   invent a status. Delay reasons are classified for ops.
-- Dispatch runs from a queue, never inside the HTTP request.
+- Dispatch runs from a Redis-backed job queue (a sorted set scored by due time) processed with waitUntil after the response and lazily from rider pings.
 
 ## Stack
 
 Node 22, TypeScript strict, Hono with @hono/zod-openapi, Zod, Postgres (pg,
-pooled), Upstash Redis, Vercel Queues, Vitest, pnpm.
+pooled), Upstash Redis, a Redis-backed job queue (a sorted set scored by due time) processed with waitUntil after the response and lazily from rider pings, Vitest, pnpm.
 
 ## Architecture rules
 

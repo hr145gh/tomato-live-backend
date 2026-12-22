@@ -1,4 +1,4 @@
-import { send } from '@vercel/queue';
+import { waitUntil } from '@vercel/functions';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { redis } from '../../lib/redis.js';
@@ -13,15 +13,14 @@ spikeRoutes.get('/api/_spike/geo', async (context) => {
   return context.json(results);
 });
 
-spikeRoutes.get('/api/_spike/queue', async (context) => {
-  const resultKey = 'spike:queue:result';
-  await redis.del(resultKey);
-  const message = await send('spike', { resultKey }, { delaySeconds: 10 });
-  return context.json({ messageId: message.messageId });
+spikeRoutes.get('/api/_spike/after', (context) => {
+  const started = new Date().toISOString();
+  waitUntil(new Promise<void>((resolve) => setTimeout(resolve, 5_000)).then(() => redis.set('spike:after', new Date().toISOString())));
+  return context.json({ started });
 });
 
-spikeRoutes.get('/api/_spike/queue/result', async (context) => {
-  const timestamp = await redis.get('spike:queue:result');
+spikeRoutes.get('/api/_spike/after/result', async (context) => {
+  const timestamp = await redis.get('spike:after');
   return context.json({ timestamp });
 });
 
