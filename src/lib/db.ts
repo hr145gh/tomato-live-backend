@@ -3,7 +3,9 @@ import { config } from '../config.js';
 
 export const pool = new Pool({ connectionString: config.DATABASE_URL, max: 5 });
 
-export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function withTransaction<T>(
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
