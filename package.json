@@ -12,6 +12,7 @@
     "test": "vitest run",
     "migrate": "tsx scripts/migrate.ts",
     "admin-token": "tsx scripts/admin-token.ts",
+    "sign-webhook": "tsx scripts/sign-webhook.ts",
     "lint": "eslint .",
     "format": "prettier --write ."
   },
