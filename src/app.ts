@@ -4,6 +4,7 @@ import { createRouter } from './lib/router.js';
 import { evalRoutes } from './modules/eval/routes.js';
 import { orderRoutes } from './modules/orders/routes.js';
 import { paymentRoutes } from './modules/payments/routes.js';
+import { riderRoutes } from './modules/riders/routes.js';
 
 export const app = createRouter();
 app.onError(errorHandler);
@@ -11,6 +12,7 @@ app.get('/api/health', (context) => context.json({ status: 'ok' }));
 app.route('/', evalRoutes);
 app.route('/', orderRoutes);
 app.route('/', paymentRoutes);
+app.route('/', riderRoutes);
 app.doc('/openapi.json', {
   openapi: '3.0.0',
   info: { title: 'Tomato Live API', version: '1.0.0' },
