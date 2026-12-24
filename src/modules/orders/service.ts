@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { withTransaction } from '../../lib/db.js';
 import { AppError } from '../../lib/errors.js';
-import { enqueueDispatch, releaseRiderSlot } from '../dispatch/service.js';
+import { releaseRiderSlot, removeRiderOrderTracking } from '../dispatch/service.js';
+import { enqueueDispatch } from '../dispatch/queue.js';
 import {
   getIdempotentOrder,
   getOrder,
@@ -16,7 +17,7 @@ import type { Role } from '../auth/service.js';
 
 export type Actor = { id: string; role: Role };
 
-function serializeOrder(order: OrderRow) {
+export function serializeOrder(order: OrderRow) {
   return {
     id: order.id,
     status: order.status,
@@ -157,10 +158,12 @@ export async function changeOrderStatus(
       "INSERT INTO order_events (order_id, type, from_status, to_status) VALUES ($1, 'STATUS_CHANGED', $2, $3)",
       [id, order.status, next],
     );
-    return { order: updated, changed: true };
+    const riderId = ['CANCELLED', 'DELIVERED'].includes(next)
+      ? await releaseRiderSlot(client, id)
+      : null;
+    return { order: updated, changed: true, riderId };
   });
   if (changed.changed && next === 'READY') await enqueueDispatch(id);
-  if (changed.changed && ['CANCELLED', 'DELIVERED'].includes(next))
-    await releaseRiderSlot(id);
+  if (changed.riderId) await removeRiderOrderTracking(changed.riderId, id);
   return serializeOrder(changed.order);
 }

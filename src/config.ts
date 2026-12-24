@@ -15,3 +15,4 @@ export const config = envSchema.parse(process.env);
 export const OFFER_TTL_SECONDS = 30;
 export const OFFLINE_AFTER_SECONDS = 60;
 export const DISPATCH_RADIUS_KM = 5;
+export const DISPATCH_CANDIDATE_LIMIT = 200;
