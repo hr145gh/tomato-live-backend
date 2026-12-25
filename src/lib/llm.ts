@@ -1,4 +1,4 @@
-import { GoogleGenAI, type Content, type FunctionDeclaration } from '@google/genai';
+import { FunctionCallingConfigMode, GoogleGenAI, type Content, type FunctionDeclaration } from '@google/genai';
 import { config, LLM_MODEL } from '../config.js';
 
 type ToolCall = { id?: string; name: string; args: Record<string, unknown> };
@@ -27,7 +27,17 @@ export async function askWithTools(
     const response = await withTimeout(client.models.generateContent({
       model: LLM_MODEL,
       contents,
-      config: { systemInstruction: systemPrompt, tools: [{ functionDeclarations: tools }] },
+      config: {
+        systemInstruction: systemPrompt,
+        tools: [{ functionDeclarations: tools }],
+        // Requiring status first gives every answer an order-grounded starting point.
+        toolConfig: {
+          functionCallingConfig: {
+            mode: round === 0 ? FunctionCallingConfigMode.ANY : FunctionCallingConfigMode.AUTO,
+            ...(round === 0 ? { allowedFunctionNames: ['get_order_status'] } : {}),
+          },
+        },
+      },
     }), remainingMs);
     const calls = response.functionCalls as ToolCall[] | undefined;
     if (!calls?.length) {

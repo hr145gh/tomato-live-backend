@@ -1,4 +1,5 @@
 import { classifyDelay, type OrderEvent } from './delay.js';
+import { isEtaUnavailableStatus } from './grounding.js';
 
 export type ExecuteSupportTool = (name: string, args: Record<string, unknown>) => Promise<unknown>;
 
@@ -24,10 +25,12 @@ function delayMessage(reason: string): string {
 export async function fallbackAnswer(question: string, orderId: string, executeTool: ExecuteSupportTool): Promise<string> {
   const args = { order_id: orderId };
   const status = record(await executeTool('get_order_status', args));
-  const eta = record(await executeTool('get_rider_eta', args));
   if (typeof status.status !== 'string') return 'The order status is not available in the order records.';
   const parts = [`The latest recorded order status is ${status.status}.`];
-  if (typeof eta.eta_minutes === 'number') parts.push(`The estimated delivery time is about ${eta.eta_minutes} minutes.`);
+  if (!isEtaUnavailableStatus(status.status)) {
+    const eta = record(await executeTool('get_rider_eta', args));
+    if (typeof eta.eta_minutes === 'number') parts.push(`The estimated delivery time is about ${eta.eta_minutes} minutes.`);
+  }
   if (isLatenessQuestion(question)) {
     const events = await executeTool('get_order_timeline', args) as OrderEvent[];
     const reason = record(status).delay_reason;

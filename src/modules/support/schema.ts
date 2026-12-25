@@ -10,4 +10,5 @@ export const supportAnswerSchema = z.object({
   order_id: z.uuid().nullable(),
   sources: z.array(z.enum(['get_order_status', 'get_order_timeline', 'get_rider_eta'])),
   delay_reason: z.string(),
+  answered_by: z.enum(['model', 'fallback']),
 }).openapi('SupportAnswer');
