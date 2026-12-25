@@ -2,7 +2,7 @@ import { streamSSE } from 'hono/streaming';
 import { calculateEta, type Coordinates } from '../../lib/eta.js';
 import { AppError } from '../../lib/errors.js';
 import { redis } from '../../lib/redis.js';
-import { verifyToken, type Role } from '../auth/service.js';
+import type { Role } from '../auth/service.js';
 import { getOrderStatus, getTrackingOrder } from './repository.js';
 
 type Actor = { id: string; role: Role };
@@ -27,11 +27,9 @@ function etaData(state: TrackState, restaurant: Coordinates, dropoff: Coordinate
   return calculateEta(restaurant, dropoff, location(state), ['PICKED_UP', 'DELIVERED'].includes(state.status ?? ''));
 }
 
-export async function trackOrder(context: Parameters<typeof streamSSE>[0], id: string, token: string | undefined) {
-  if (!token) throw new AppError('UNAUTHORIZED', 'Bearer token required', 401);
-  const actor = await verifyToken(token);
+export async function trackOrder(context: Parameters<typeof streamSSE>[0], id: string, actor: Actor) {
   const order = await getTrackingOrder(id);
-  if (!canTrack({ id: actor.sub, role: actor.role }, order))
+  if (!canTrack(actor, order))
     throw new AppError('FORBIDDEN', 'You cannot access this order', 403);
 
   const restaurant = { lat: order.restaurant_lat, lng: order.restaurant_lng };

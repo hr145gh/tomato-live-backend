@@ -14,6 +14,33 @@ export const requireAuth: MiddlewareHandler<{
   await next();
 };
 
+export const requireAuthOrQueryToken: MiddlewareHandler<{
+  Variables: AuthVariables;
+}> = async (context, next) => {
+  const authorization = context.req.header('Authorization');
+  const headerToken = authorization?.startsWith('Bearer ')
+    ? authorization.slice(7)
+    : undefined;
+  // EventSource cannot set Authorization headers, so tracking accepts a query token.
+  const tokens = [headerToken, context.req.query('token')].filter(
+    (token): token is string => Boolean(token),
+  );
+  for (const token of tokens) {
+    let auth: AuthVariables['auth'];
+    try {
+      auth = await verifyToken(token);
+    } catch (error) {
+      if (!(error instanceof AppError) || error.code !== 'UNAUTHORIZED')
+        throw error;
+      continue;
+    }
+    context.set('auth', auth);
+    await next();
+    return;
+  }
+  throw new AppError('UNAUTHORIZED', 'Invalid or missing token', 401);
+};
+
 export function requireRole(
   ...allowedRoles: Role[]
 ): MiddlewareHandler<{ Variables: AuthVariables }> {

@@ -1,6 +1,7 @@
 import { createRoute } from '@hono/zod-openapi';
 import { z } from '@hono/zod-openapi';
 import { createRouter } from '../../lib/router.js';
+import { requireAuthOrQueryToken, type AuthVariables } from '../auth/middleware.js';
 import { trackOrder } from './service.js';
 import { trackingParams, trackingQuery } from './schema.js';
 
@@ -22,10 +23,12 @@ const trackRoute = createRoute({
   },
 });
 
-export const trackingRoutes = createRouter();
+export const trackingRoutes = createRouter<{ Variables: AuthVariables }>();
+trackingRoutes.use('/api/orders/:id/track', requireAuthOrQueryToken);
 trackingRoutes.openapi(trackRoute, async (context) => {
-  const token = context.req.header('Authorization')?.startsWith('Bearer ')
-    ? context.req.header('Authorization')?.slice(7)
-    : context.req.valid('query').token;
-  return trackOrder(context, context.req.valid('param').id, token);
+  const auth = context.get('auth');
+  return trackOrder(context, context.req.valid('param').id, {
+    id: auth.sub,
+    role: auth.role,
+  });
 });
