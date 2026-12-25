@@ -9,7 +9,7 @@ async function enqueue(kind: 'dispatch' | 'expire', id: string, delaySeconds: nu
 }
 
 export async function enqueueDispatch(orderId: string, delaySeconds = 0): Promise<void> {
-  await enqueue('dispatch', orderId, delaySeconds);
+  await redis.zadd(JOBS_KEY, 'NX', Date.now() + delaySeconds * 1000, `dispatch:${orderId}`);
   triggerDrain();
 }
 

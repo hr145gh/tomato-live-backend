@@ -1,21 +1,22 @@
 import type { PoolClient } from 'pg';
-import { DISPATCH_CANDIDATE_LIMIT, DISPATCH_RADIUS_KM, OFFER_TTL_SECONDS } from '../../config.js';
+import { DISPATCH_CANDIDATE_LIMIT, DISPATCH_MAX_AGE_SECONDS, DISPATCH_RADIUS_KM, OFFER_TTL_SECONDS } from '../../config.js';
 import { withTransaction } from '../../lib/db.js';
 import { AppError } from '../../lib/errors.js';
 import { redis } from '../../lib/redis.js';
 import { getNearestOnlineRiders } from '../riders/location.js';
 import { enqueueDispatch, enqueueExpiry } from './queue.js';
 
-type DispatchOrder = { status: string; rider_id: string | null; lat: number; lng: number };
+type DispatchOrder = { status: string; rider_id: string | null; lat: number; lng: number; updated_at: Date };
 
 export async function dispatchOrder(orderId: string): Promise<void> {
   const result = await withTransaction(async (client) => {
     const order = await client.query<DispatchOrder>(
-      `SELECT o.status, o.rider_id, r.lat, r.lng FROM orders o
+      `SELECT o.status, o.rider_id, o.updated_at, r.lat, r.lng FROM orders o
        JOIN restaurants r ON r.user_id = o.restaurant_id WHERE o.id = $1`, [orderId],
     );
     const current = order.rows[0];
-    if (!current || current.status !== 'READY' || current.rider_id) return null;
+    if (!current || current.status !== 'READY' || current.rider_id ||
+      current.updated_at.getTime() < Date.now() - DISPATCH_MAX_AGE_SECONDS * 1000) return null;
     const pending = await client.query("SELECT 1 FROM offers WHERE order_id = $1 AND status = 'PENDING' AND expires_at > now()", [orderId]);
     if (pending.rowCount) return null;
     return { lat: current.lat, lng: current.lng };
@@ -97,11 +98,14 @@ export async function reapExpiredOffers(): Promise<void> {
 }
 
 export async function sweepUndispatchedOrders(): Promise<void> {
+  // The safety net must not restart stale or exhausted dispatch attempts.
   const result = await withTransaction((client) => client.query<{ id: string }>(
     `SELECT o.id FROM orders o WHERE o.status = 'READY' AND o.rider_id IS NULL
        AND o.updated_at < now() - interval '10 seconds'
+       AND o.updated_at >= now() - ($1 * interval '1 second')
        AND NOT EXISTS (SELECT 1 FROM offers f WHERE f.order_id = o.id AND f.status = 'PENDING')
-     ORDER BY o.updated_at LIMIT 50`,
+       AND NOT EXISTS (SELECT 1 FROM order_events e WHERE e.order_id = o.id AND e.type = 'DISPATCH_GAVE_UP')
+     ORDER BY o.updated_at LIMIT 50`, [DISPATCH_MAX_AGE_SECONDS],
   ));
   for (const order of result.rows) await enqueueDispatch(order.id);
 }

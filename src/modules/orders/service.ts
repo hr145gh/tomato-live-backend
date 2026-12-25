@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { withTransaction } from '../../lib/db.js';
 import { AppError } from '../../lib/errors.js';
+import { redis } from '../../lib/redis.js';
 import { releaseRiderSlot, removeRiderOrderTracking } from '../dispatch/service.js';
 import { enqueueDispatch } from '../dispatch/queue.js';
 import {
@@ -163,6 +164,7 @@ export async function changeOrderStatus(
       : null;
     return { order: updated, changed: true, riderId };
   });
+  if (changed.changed) await redis.hset(`order:${id}:track`, 'status', next);
   if (changed.changed && next === 'READY') await enqueueDispatch(id);
   if (changed.riderId) await removeRiderOrderTracking(changed.riderId, id);
   return serializeOrder(changed.order);

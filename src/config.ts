@@ -16,3 +16,5 @@ export const OFFER_TTL_SECONDS = 30;
 export const OFFLINE_AFTER_SECONDS = 60;
 export const DISPATCH_RADIUS_KM = 5;
 export const DISPATCH_CANDIDATE_LIMIT = 200;
+export const DISPATCH_MAX_AGE_SECONDS = 900;
+export const AVERAGE_SPEED_KMH = 20;
