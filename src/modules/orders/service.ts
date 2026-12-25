@@ -15,6 +15,7 @@ import {
 import { legalTransitions } from './transitions.js';
 import type { CreateOrder, OrderStatus } from './schema.js';
 import type { Role } from '../auth/service.js';
+import { classifyDelay, type OrderEvent } from '../support/delay.js';
 
 export type Actor = { id: string; role: Role };
 
@@ -159,6 +160,16 @@ export async function changeOrderStatus(
       "INSERT INTO order_events (order_id, type, from_status, to_status) VALUES ($1, 'STATUS_CHANGED', $2, $3)",
       [id, order.status, next],
     );
+    if (next === 'DELIVERED') {
+      const events = await client.query<OrderEvent>(
+        'SELECT type, from_status, to_status, at FROM order_events WHERE order_id = $1 ORDER BY at',
+        [id],
+      );
+      await client.query(
+        "UPDATE orders SET delay_reason = $2 WHERE id = $1 AND status = 'DELIVERED'",
+        [id, classifyDelay(events.rows)],
+      );
+    }
     const riderId = ['CANCELLED', 'DELIVERED'].includes(next)
       ? await releaseRiderSlot(client, id)
       : null;
