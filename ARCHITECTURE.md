@@ -116,21 +116,13 @@ Delay reasons come from a pure function over `order_events` timestamps.
 
 ## Observed behaviour under load
 
-Local runs with 100 riders and 300 orders pass cleanly. The same load against the deployed free-tier stack is slow: in one run 187 of the
-255 orders created were delivered in the allowed time, the median time from READY to accepted was 57 s, and 559 requests timed out at 30 s.
-The safety properties held: no order had two riders and no rider exceeded capacity. The system failed slowly, not wrongly.
+The local full-size run with 100 riders, 300 orders and 120 seconds passed before the latest changes: 0 double assignments, median READY-to-accept time 0.97 seconds and p95 1.94 seconds.
 
-Likely causes, not yet confirmed with logs:
+The live full-size run before the fixes failed: 255 orders were created, 187 delivered and 68 stuck. Median READY-to-accept time was 57.38 seconds and p95 was 177.17 seconds. There were 0 double assignments and 0 capacity violations.
 
-- Every rider ping and offers poll also starts a drain of the job queue, so about 70 requests a second each start background work that competes
-  for the same few database connections (each instance keeps a pool of 5).
-- Single reads run inside transactions, which costs extra round trips on a database that is not on the same machine.
-- Neon's free compute is small, and each order needs around 50 queries across its life.
-- Redis traffic is about 300 commands a second during the run, which the free plan allows but which adds latency.
+Since that run, functions were moved to the Singapore region. Slow request logging, connection timeouts, pool settings, a direct order read and a throttle on rider-triggered queue drains were added.
 
-Planned fixes, in order of value and safety: log slow requests and pool waits so the cause is measured, not guessed; read without transactions;
-limit each instance to one drain per half second; cap pool waits so overload shows up as fast errors instead of long hangs; then, if needed, serve
-the rider offers list from Redis and merge the two transactions in dispatch.
+The latest live run used 30 riders, 60 orders and 60 seconds. It failed with 58 orders created, 54 delivered, 4 stuck and 19 request timeouts. Median READY-to-accept time was 2.06 seconds and p95 was 32.52 seconds; there were 0 double assignments and 0 capacity violations. The full load has not been rerun live after the fixes, and the cause of the remaining timeouts is unknown.
 
 ## What I would do next
 

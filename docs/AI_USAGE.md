@@ -29,6 +29,8 @@ Two AI tools were used for this project. This file lists what each one did and w
 | 26 Dec | Claude | Diagnosed test timeouts and fixture problems, drafted README and ARCHITECTURE.md | Reviewed and corrected the docs against the code |
 | 26 Dec | Codex | Input-variation handling for the order, location, webhook and support bodies, root redirect to /docs | Wrote the prompt after listing which parts of the brief leave request shapes open; ran lint, build and all tests |
 | 26 Dec | Claude | Read the full-size live simulator result and worked out where the slowdown most likely comes from | Ran the live load test, read the numbers, checked Upstash and Neon usage, decided what to fix first |
+| 26 Dec | Codex | Slow request logging, connection timeouts, pool settings, a direct order read and a throttle on rider-triggered queue drains | Pasted the prompt into Codex, ran lint, build, tests, smoke test and local simulations, then pushed |
+| 26 Dec | Claude | Slowdown diagnosis and performance diff review | Ran the commands and live tests, shared the results and cleaned up production |
 
 ## What AI did not do
 

@@ -141,13 +141,12 @@ Results so far:
 
 | Run | Setup | Result |
 |---|---|---|
-| Rehearsal | Local, 20 riders, 60 orders, 60 s | PASS. 60 of 60 delivered, median READY to accepted 0.91 s, 95th percentile 1.88 s |
-| Full size | Local database and Redis, 100 riders, 300 orders, 120 s | PASS. All 300 accepts returned 200, no order with more than one rider, no rider over capacity, median 0.97 s, 95th percentile 1.94 s |
-| Full size | Deployed on Vercel with free Neon and Upstash, same load | Correctness held (0 orders with more than one rider, 0 riders over capacity), but the deployment slowed down under 100 polling riders: 187 of 255 created orders were delivered in the time allowed, the median time from READY to accepted was 57 s and many requests reached the simulator's 30 s timeout |
+| Tests | Local | PASS. 28 tests, including 6 dispatch race tests |
+| Full size, before latest changes | Local, 100 riders, 300 orders, 120 s | PASS. 0 double assignments, median READY to accepted 0.97 s, p95 1.94 s |
+| Full size, before fixes | Live, 100 riders, 300 orders, 120 s | FAIL. 255 created, 187 delivered, 68 stuck, median 57.38 s, p95 177.17 s, 0 double assignments, 0 capacity violations |
+| Latest live run | Live, 30 riders, 60 orders, 60 s | FAIL. 58 created, 54 delivered, 4 stuck, 19 request timeouts, median 2.06 s, p95 32.52 s, 0 double assignments, 0 capacity violations |
 
-The last row is the main known weakness. The likely causes and the planned fixes are in the "Observed behaviour under load" section of [ARCHITECTURE.md](ARCHITECTURE.md).
-
-<!-- update the last row after the performance work and the next live run -->
+Since the full-size live run, functions were moved to the Singapore region and slow request logging, connection timeouts, pool settings, a direct order read and a throttle on rider-triggered queue drains were added. The full load was not rerun live after these fixes, and the cause of the remaining timeouts is unknown.
 
 ## Deployment
 
