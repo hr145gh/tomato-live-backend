@@ -5,6 +5,16 @@ type Rider = Actor & { capacity: number };
 type SimOrder = { id: string; customer: Actor; readyAt: number | null };
 type Interval = { start: number; end: number | null };
 
+class RequestFailure extends Error {
+  constructor(
+    message: string,
+    public readonly status: number | null,
+    public readonly errorType: string,
+  ) {
+    super(message);
+  }
+}
+
 function integerArgument(name: string, fallback: number): number {
   const index = process.argv.findIndex((arg) => arg === name || arg.startsWith(`${name}=`));
   if (index < 0) return fallback;
@@ -36,24 +46,49 @@ function percentile(values: number[], fraction: number): number | null {
 
 async function main(): Promise<void> {
   const baseUrl = process.argv[2]?.replace(/\/$/, '');
-  if (!baseUrl) throw new Error('Usage: pnpm simulate <BASE_URL> [--riders N] [--orders N] [--seconds N]');
+  if (!baseUrl) throw new Error('Usage: pnpm simulate <BASE_URL> [--riders N] [--orders N] [--seconds N] [--timeout N]');
   const riderCount = integerArgument('--riders', 100);
   const orderCount = integerArgument('--orders', 300);
   const seconds = integerArgument('--seconds', 120);
+  const timeoutSeconds = integerArgument('--timeout', 30);
   const webhookSecret = process.env.WEBHOOK_SECRET;
   if (!webhookSecret) throw new Error('WEBHOOK_SECRET is required');
 
   const acceptCounts = new Map<string, number>();
   const otherHttpErrors = new Map<string, number>();
-  let networkErrors = 0;
-  const response = await fetch(`${baseUrl}/api/eval/actors`, {
+  const requestErrorCounts = new Map<string, number>();
+  const flowErrorCounts = new Map<string, number>();
+
+  async function fetchRequest(path: string, options: RequestInit = {}): Promise<Response> {
+    const method = (options.method ?? 'GET').toUpperCase();
+    const url = `${baseUrl}${path}`;
+    const urlPath = new URL(url).pathname;
+    const start = Date.now();
+    try {
+      const result = await fetch(url, {
+        ...options,
+        signal: AbortSignal.timeout(timeoutSeconds * 1000),
+      });
+      const elapsed = Date.now() - start;
+      if (!result.ok)
+        throw new RequestFailure(`${method} ${urlPath} failed with HTTP ${result.status} after ${elapsed}ms`, result.status, 'http');
+      return result;
+    } catch (error) {
+      if (error instanceof RequestFailure) throw error;
+      const elapsed = Date.now() - start;
+      const errorType = error instanceof Error ? error.name : typeof error;
+      throw new RequestFailure(`${method} ${urlPath} failed with ${errorType} after ${elapsed}ms`, null, errorType);
+    }
+  }
+
+  const actorRequestStartedAt = Date.now();
+  const response = await fetchRequest('/api/eval/actors', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ riders: riderCount, restaurants: 20, customers: 50, near: { lat: 25.6, lng: 85.1 }, rider_capacity: 2 }),
-    signal: AbortSignal.timeout(10_000),
   });
-  if (!response.ok) throw new Error(`Actor creation failed with HTTP ${response.status}`);
   const actors = await response.json() as { riders: Rider[]; restaurants: Actor[]; customers: Actor[] };
+  console.log(`Actors created in ${((Date.now() - actorRequestStartedAt) / 1000).toFixed(2)} seconds.`);
 
   const orders: SimOrder[] = [];
   const acceptsByOrder = new Map<string, Set<string>>();
@@ -62,16 +97,21 @@ async function main(): Promise<void> {
   const startedDeliveries = new Set<string>();
   const firstAcceptOrders = new Set<string>();
   const latencySeconds: number[] = [];
+  const deliveredOrders = new Set<string>();
   let stopRiders = false;
 
   async function request(path: string, options: RequestInit, isAccept = false): Promise<Response | null> {
     try {
-      const result = await fetch(`${baseUrl}${path}`, { ...options, signal: AbortSignal.timeout(10_000) });
+      const result = await fetchRequest(path, options);
       if (isAccept) addCount(acceptCounts, String(result.status));
-      else if (!result.ok) addCount(otherHttpErrors, String(result.status));
       return result;
-    } catch {
-      networkErrors += 1;
+    } catch (error) {
+      if (error instanceof RequestFailure && error.status !== null) {
+        if (isAccept) addCount(acceptCounts, String(error.status));
+        else addCount(otherHttpErrors, String(error.status));
+      } else {
+        addCount(requestErrorCounts, error instanceof RequestFailure ? error.errorType : 'unknown');
+      }
       return null;
     }
   }
@@ -92,6 +132,7 @@ async function main(): Promise<void> {
     if (await setOrderStatus(order, rider, 'DELIVERED')) {
       const interval = intervalsByRider.get(rider.id)?.find((item) => item.end === null && item.start === acceptedAt.get(`${order.id}:${rider.id}`));
       if (interval) interval.end = Date.now();
+      deliveredOrders.add(order.id);
     }
   }
 
@@ -133,26 +174,36 @@ async function main(): Promise<void> {
     }
   }
 
+  const acceptedCount = () => [...acceptsByOrder.values()].reduce((total, riders) => total + riders.size, 0);
+  console.log('Rider loops started.');
+  const progressTimer = setInterval(() => {
+    console.log(`Progress: orders_created=${orders.length} delivered=${deliveredOrders.size} accepted=${acceptedCount()}`);
+  }, 10_000);
+
   const riderLoops = actors.riders.map(async (rider) => {
     let lat = 25.6 + (Math.random() - 0.5) * 0.02;
     let lng = 85.1 + (Math.random() - 0.5) * 0.02;
     let nextLocation = 0;
     let nextOffers = 0;
     while (!stopRiders) {
-      const now = Date.now();
-      if (now >= nextLocation) {
-        lat += (Math.random() - 0.5) * 0.001;
-        lng += (Math.random() - 0.5) * 0.001;
-        await request(`/api/riders/${rider.id}/location`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rider.token}` },
-          body: JSON.stringify({ lat, lng }),
-        });
-        nextLocation = Date.now() + 5000;
-      }
-      if (Date.now() >= nextOffers) {
-        await checkOffers(rider);
-        nextOffers = Date.now() + 2000;
+      try {
+        const now = Date.now();
+        if (now >= nextLocation) {
+          lat += (Math.random() - 0.5) * 0.001;
+          lng += (Math.random() - 0.5) * 0.001;
+          await request(`/api/riders/${rider.id}/location`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rider.token}` },
+            body: JSON.stringify({ lat, lng }),
+          });
+          nextLocation = Date.now() + 5000;
+        }
+        if (Date.now() >= nextOffers) {
+          await checkOffers(rider);
+          nextOffers = Date.now() + 2000;
+        }
+      } catch (error) {
+        addCount(flowErrorCounts, error instanceof Error ? error.name : 'unknown');
       }
       await sleep(100);
     }
@@ -163,53 +214,65 @@ async function main(): Promise<void> {
     ? Array.from({ length: orderCount }, async (_, index) => {
       const scheduledAt = scheduleStart + Math.floor((index * seconds * 1000) / orderCount);
       await sleep(Math.max(0, scheduledAt - Date.now()));
-      const customer = actors.customers[index % actors.customers.length];
-      const restaurant = actors.restaurants[index % actors.restaurants.length];
-      const createKey = randomUUID();
-      const created = await request('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${customer.token}`, 'Idempotency-Key': createKey },
-        body: JSON.stringify({
-          restaurant_id: restaurant.id,
-          items: [{ name: 'Simulation meal', qty: 1, price: 100 }],
-          delivery: { lat: 25.6 + (Math.random() - 0.5) * 0.02, lng: 85.1 + (Math.random() - 0.5) * 0.02 },
-        }),
-      });
-      if (created?.status !== 201) return;
-      const orderData = await created.json() as { id: string; total: number };
-      const order: SimOrder = { id: orderData.id, customer, readyAt: null };
-      orders.push(order);
-      acceptsByOrder.set(order.id, new Set());
+      try {
+        const customer = actors.customers[index % actors.customers.length];
+        const restaurant = actors.restaurants[index % actors.restaurants.length];
+        const createKey = randomUUID();
+        const created = await request('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${customer.token}`, 'Idempotency-Key': createKey },
+          body: JSON.stringify({
+            restaurant_id: restaurant.id,
+            items: [{ name: 'Simulation meal', qty: 1, price: 100 }],
+            delivery: { lat: 25.6 + (Math.random() - 0.5) * 0.02, lng: 85.1 + (Math.random() - 0.5) * 0.02 },
+          }),
+        });
+        if (created?.status !== 201) {
+          if (created) addCount(otherHttpErrors, String(created.status));
+          return;
+        }
+        const orderData = await created.json() as { id: string; total: number };
+        const order: SimOrder = { id: orderData.id, customer, readyAt: null };
+        orders.push(order);
+        acceptsByOrder.set(order.id, new Set());
 
-      const event = { id: randomUUID(), type: 'payment.succeeded', data: { order_id: order.id, amount: orderData.total } };
-      const rawBody = JSON.stringify(event);
-      const timestamp = String(Math.floor(Date.now() / 1000));
-      const signature = createHmac('sha256', webhookSecret).update(`${timestamp}.${rawBody}`).digest('hex');
-      await request('/api/payments/webhook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Signature': `t=${timestamp},v1=${signature}` },
-        body: rawBody,
-      });
-      await sleep(randomBetween(2, 8) * 1000);
-      order.readyAt = Date.now();
-      await request(`/api/orders/${order.id}/status`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${restaurant.token}` },
-        body: JSON.stringify({ status: 'READY' }),
-      });
+        const event = { id: randomUUID(), type: 'payment.succeeded', data: { order_id: order.id, amount: orderData.total } };
+        const rawBody = JSON.stringify(event);
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        const signature = createHmac('sha256', webhookSecret).update(`${timestamp}.${rawBody}`).digest('hex');
+        await request('/api/payments/webhook', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Signature': `t=${timestamp},v1=${signature}` },
+          body: rawBody,
+        });
+        await sleep(randomBetween(2, 8) * 1000);
+        order.readyAt = Date.now();
+        await request(`/api/orders/${order.id}/status`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${restaurant.token}` },
+          body: JSON.stringify({ status: 'READY' }),
+        });
+      } catch (error) {
+        addCount(flowErrorCounts, error instanceof Error ? error.name : 'unknown');
+      }
     })
     : [];
   await Promise.all(createTasks);
 
+  console.log('Final wait started (up to 120 seconds for delivery).');
   const pollDeadline = Date.now() + 120_000;
-  const deliveredOrders = new Set<string>();
   while (Date.now() < pollDeadline && deliveredOrders.size < orders.length) {
     const statuses = await Promise.all(orders.map(async (order) => {
-      const result = await request(`/api/orders/${order.id}`, {
-        headers: { Authorization: `Bearer ${order.customer.token}` },
-      });
-      if (!result?.ok) return null;
-      return await result.json() as { id: string; status: string };
+      try {
+        const result = await request(`/api/orders/${order.id}`, {
+          headers: { Authorization: `Bearer ${order.customer.token}` },
+        });
+        if (!result?.ok) return null;
+        return await result.json() as { id: string; status: string };
+      } catch (error) {
+        addCount(flowErrorCounts, error instanceof Error ? error.name : 'unknown');
+        return null;
+      }
     }));
     statuses.forEach((status) => {
       if (status?.status === 'DELIVERED') deliveredOrders.add(status.id);
@@ -217,6 +280,7 @@ async function main(): Promise<void> {
     if (deliveredOrders.size < orders.length) await sleep(2000);
   }
   stopRiders = true;
+  clearInterval(progressTimer);
   await Promise.all(riderLoops);
 
   const riderCapacity = new Map(actors.riders.map((rider) => [rider.id, rider.capacity]));
@@ -251,7 +315,9 @@ async function main(): Promise<void> {
     rider_peak_concurrent_orders: Object.fromEntries(peakOrdersByRider),
     accept_counts_by_status_code: Object.fromEntries([...acceptCounts].sort(([left], [right]) => Number(left) - Number(right))),
     other_http_error_counts: Object.fromEntries([...otherHttpErrors].sort(([left], [right]) => Number(left) - Number(right))),
-    network_errors: networkErrors,
+    network_errors: [...requestErrorCounts.values()].reduce((sum, count) => sum + count, 0),
+    request_error_counts_by_type: Object.fromEntries(requestErrorCounts),
+    order_flow_error_counts_by_type: Object.fromEntries(flowErrorCounts),
     ready_to_first_accept_seconds: { median: percentile(latencies, 0.5), p95: percentile(latencies, 0.95) },
     result: passed ? 'PASS' : 'FAIL',
   }, null, 2));

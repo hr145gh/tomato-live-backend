@@ -6,9 +6,9 @@ import { releaseRiderSlot, removeRiderOrderTracking } from '../dispatch/service.
 import { enqueueDispatch } from '../dispatch/queue.js';
 import {
   getIdempotentOrder,
+  getRestaurantLocation,
   getOrder,
   insertOrder,
-  restaurantExists,
   updateOrderStatus,
   type OrderRow,
 } from './repository.js';
@@ -37,29 +37,27 @@ export async function createOrder(
   key: string,
   input: CreateOrder,
 ) {
-  const normalized = {
-    restaurant_id: input.restaurant_id,
-    items: input.items,
-    delivery: input.delivery,
-  };
-  const hash = createHash('sha256')
-    .update(JSON.stringify(normalized))
-    .digest('hex');
-  const total = input.items.reduce(
-    (sum, item) => sum + item.qty * item.price,
-    0,
-  );
-  const roundedTotal = Math.round((total + Number.EPSILON) * 100) / 100;
   return withTransaction(async (client) => {
-    if (!(await restaurantExists(client, input.restaurant_id)))
+    const restaurant = await getRestaurantLocation(client, input.restaurant_id);
+    if (!restaurant)
       throw new AppError('NOT_FOUND', 'Restaurant not found', 404);
+    const delivery = input.delivery ?? restaurant;
+    const normalized = {
+      restaurant_id: input.restaurant_id,
+      items: input.items,
+      delivery,
+      total: input.total,
+    };
+    const hash = createHash('sha256')
+      .update(JSON.stringify(normalized))
+      .digest('hex');
     const inserted = await insertOrder(client, {
       customerId,
       restaurantId: input.restaurant_id,
-      total: roundedTotal,
+      total: input.total,
       items: input.items,
-      lat: input.delivery.lat,
-      lng: input.delivery.lng,
+      lat: delivery.lat,
+      lng: delivery.lng,
       key,
       hash,
     });
@@ -100,7 +98,7 @@ function canRequest(actor: Actor, order: OrderRow, next: OrderStatus): boolean {
   if (actor.role === 'restaurant')
     return (
       order.restaurant_id === actor.id &&
-      ['ACCEPTED', 'READY', 'CANCELLED'].includes(next)
+      ['ACCEPTED', 'READY', 'PICKED_UP', 'CANCELLED'].includes(next)
     );
   if (actor.role === 'rider')
     return (

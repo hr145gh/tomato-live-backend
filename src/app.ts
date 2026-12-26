@@ -17,6 +17,7 @@ app.route('/', paymentRoutes);
 app.route('/', riderRoutes);
 app.route('/', trackingRoutes);
 app.route('/', supportRoutes);
+app.get('/', (context) => context.redirect('/docs', 302));
 app.doc('/openapi.json', {
   openapi: '3.0.0',
   info: { title: 'Tomato Live API', version: '1.0.0' },

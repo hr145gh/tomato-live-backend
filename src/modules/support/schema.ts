@@ -1,9 +1,21 @@
 import { z } from '@hono/zod-openapi';
 
-export const supportAskSchema = z.object({
+export function normalizeSupportAskBody(input: unknown): unknown {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return input;
+  const source = input as Record<string, unknown>;
+  return {
+    question: source.question ?? source.message ?? source.query ?? source.text ?? source.prompt,
+    order_id: source.order_id ?? source.orderId,
+  };
+}
+
+const normalizedSupportAskSchema = z.object({
   question: z.string().trim().min(1),
   order_id: z.uuid().optional(),
 }).openapi('SupportAskRequest');
+
+export const supportAskSchema = z.preprocess(normalizeSupportAskBody, normalizedSupportAskSchema)
+  .describe('Accepts question/message/query/text/prompt and order_id/orderId.');
 
 export const supportAnswerSchema = z.object({
   answer: z.string(),

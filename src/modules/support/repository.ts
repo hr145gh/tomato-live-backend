@@ -9,6 +9,7 @@ export type SupportActor = { id: string; role: Role };
 export type SupportOrder = {
   id: string;
   customer_id: string;
+  restaurant_id: string;
   status: string;
   payment_status: string;
   rider_id: string | null;
@@ -21,7 +22,7 @@ export type SupportOrder = {
 
 export async function getSupportOrder(orderId: string, actor: SupportActor): Promise<SupportOrder> {
   const result = await pool.query<SupportOrder>(
-    `SELECT o.id, o.customer_id, o.status, o.payment_status, o.rider_id, o.dropoff_lat,
+    `SELECT o.id, o.customer_id, o.restaurant_id, o.status, o.payment_status, o.rider_id, o.dropoff_lat,
        o.dropoff_lng, o.delay_reason, r.lat AS restaurant_lat, r.lng AS restaurant_lng
      FROM orders o JOIN restaurants r ON r.user_id = o.restaurant_id WHERE o.id = $1`,
     [orderId],
@@ -32,9 +33,12 @@ export async function getSupportOrder(orderId: string, actor: SupportActor): Pro
   return order;
 }
 
-function assertOrderAccess(order: Pick<SupportOrder, 'customer_id'>, actor: SupportActor): void {
-  if (actor.role === 'customer' && order.customer_id !== actor.id)
-    throw new AppError('FORBIDDEN', 'You cannot access this order', 403);
+function assertOrderAccess(order: Pick<SupportOrder, 'customer_id' | 'restaurant_id' | 'rider_id'>, actor: SupportActor): void {
+  const allowed = actor.role === 'admin' ||
+    (actor.role === 'customer' && order.customer_id === actor.id) ||
+    (actor.role === 'restaurant' && order.restaurant_id === actor.id) ||
+    (actor.role === 'rider' && order.rider_id === actor.id);
+  if (!allowed) throw new AppError('FORBIDDEN', 'You cannot access this order', 403);
 }
 
 export async function getLatestCustomerOrder(customerId: string): Promise<string | null> {

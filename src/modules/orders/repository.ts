@@ -17,15 +17,15 @@ export type OrderRow = {
   updated_at: Date;
 };
 
-export async function restaurantExists(
+export async function getRestaurantLocation(
   client: PoolClient,
   restaurantId: string,
-): Promise<boolean> {
-  const result = await client.query(
-    'SELECT 1 FROM restaurants WHERE user_id = $1',
+): Promise<{ lat: number; lng: number } | null> {
+  const result = await client.query<{ lat: number; lng: number }>(
+    'SELECT lat, lng FROM restaurants WHERE user_id = $1',
     [restaurantId],
   );
-  return result.rowCount !== 0;
+  return result.rows[0] ?? null;
 }
 
 export async function insertOrder(

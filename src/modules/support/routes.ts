@@ -31,8 +31,8 @@ export const supportRoutes = createRouter<{ Variables: AuthVariables }>();
 supportRoutes.use('/api/support/ask', requireAuth);
 supportRoutes.openapi(askRoute, async (context) => {
   const auth = context.get('auth');
-  if (auth.role !== 'customer' && auth.role !== 'admin')
-    throw new AppError('FORBIDDEN', 'Only customers and admins can ask support questions', 403);
+  if (!['customer', 'restaurant', 'rider', 'admin'].includes(auth.role))
+    throw new AppError('FORBIDDEN', 'You cannot ask support questions', 403);
   const input = context.req.valid('json');
   return context.json(await askSupport(input.question, input.order_id, { id: auth.sub, role: auth.role }), 200);
 });
