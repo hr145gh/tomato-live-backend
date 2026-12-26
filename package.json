@@ -10,9 +10,12 @@
     "dev": "tsx watch scripts/dev-server.ts",
     "build": "tsc --noEmit",
     "test": "vitest run",
+    "test:integration": "ALLOW_DESTRUCTIVE=true vitest run",
     "migrate": "tsx scripts/migrate.ts",
     "admin-token": "tsx scripts/admin-token.ts",
     "sign-webhook": "tsx scripts/sign-webhook.ts",
+    "simulate": "node --env-file=.env --import tsx scripts/simulate.ts",
+    "cleanup": "node --env-file=.env --import tsx scripts/cleanup.ts",
     "lint": "eslint .",
     "format": "prettier --write ."
   },

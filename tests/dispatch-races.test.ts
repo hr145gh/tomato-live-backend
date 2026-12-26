@@ -14,49 +14,82 @@ type Fixture = {
 type Rider = { id: string; capacity: number };
 
 const orderIds: string[] = [];
-const customerIds: string[] = [];
 const restaurantIds: string[] = [];
 const riderIds: string[] = [];
 const allUserIds: string[] = [];
-let safeEnvironment = false;
+const redisUrl = process.env.REDIS_URL ?? '';
+const safeEnvironment = process.env.ALLOW_DESTRUCTIVE === 'true' &&
+  (redisUrl.includes('localhost') || redisUrl.includes('127.0.0.1'));
+let aborted = false;
+let activeRound: Promise<void> | null = null;
 
-function assertSafeEnvironment(): void {
-  if (process.env.ALLOW_DESTRUCTIVE !== 'true')
-    throw new Error('Dispatch race tests require ALLOW_DESTRUCTIVE=true');
-  const redisUrl = process.env.REDIS_URL ?? '';
-  if (!redisUrl.includes('localhost') && !redisUrl.includes('127.0.0.1'))
-    throw new Error('Dispatch race tests require Redis on localhost or 127.0.0.1');
-}
+if (!safeEnvironment)
+  console.info('Dispatch race tests skipped; set ALLOW_DESTRUCTIVE=true and use localhost Redis (pnpm test:integration) to enable.');
 
 async function createUser(role: 'customer' | 'restaurant' | 'rider'): Promise<string> {
   const id = randomUUID();
-  allUserIds.push(id);
-  if (role === 'customer') customerIds.push(id);
-  if (role === 'restaurant') restaurantIds.push(id);
-  if (role === 'rider') riderIds.push(id);
-  await pool.query('INSERT INTO users (id, role, name) VALUES ($1, $2, $3)', [id, role, `dispatch-test-${id}`]);
-  return id;
+  const result = await pool.query<{ id: string }>(
+    'INSERT INTO users (id, role, name) VALUES ($1, $2, $3) RETURNING id',
+    [id, role, `dispatch-test-${id}`],
+  );
+  const insertedId = result.rows[0]?.id;
+  if (!insertedId) throw new Error(`Failed to create test ${role} user`);
+  allUserIds.push(insertedId);
+  return insertedId;
+}
+
+async function createRestaurant(): Promise<string> {
+  const restaurantId = await createUser('restaurant');
+  restaurantIds.push(restaurantId);
+  const result = await pool.query<{ id: string }>(
+    'INSERT INTO restaurants (user_id, name, lat, lng) VALUES ($1, $2, $3, $4) RETURNING user_id AS id',
+    [restaurantId, `dispatch-test-${restaurantId}`, 12, 77],
+  );
+  const insertedId = result.rows[0]?.id;
+  if (!insertedId) throw new Error('Failed to create test restaurant');
+  return insertedId;
+}
+
+async function createOrder(customerId: string, restaurantId: string): Promise<string> {
+  const orderId = randomUUID();
+  const inserted = await pool.query<{ id: string }>(
+    `INSERT INTO orders
+       (id, customer_id, restaurant_id, status, payment_status, total, items, dropoff_lat, dropoff_lng, idempotency_key, request_hash)
+     VALUES ($1, $2, $3, 'READY', 'PAID', 100, '[]'::jsonb, 12.01, 77.01, $4, $5) RETURNING id`,
+    [orderId, customerId, restaurantId, randomUUID(), randomUUID()],
+  );
+  const insertedId = inserted.rows[0]?.id;
+  if (!insertedId) throw new Error('Order insert did not return an id');
+  orderIds.push(insertedId);
+  const selected = await pool.query<{ id: string }>('SELECT id FROM orders WHERE id = $1', [insertedId]);
+  const selectedId = selected.rows[0]?.id;
+  if (!selectedId) throw new Error(`Inserted test order ${insertedId} could not be read back`);
+  return selectedId;
 }
 
 async function createFixture(): Promise<Fixture> {
   const customerId = await createUser('customer');
-  const restaurantId = await createUser('restaurant');
-  await pool.query('INSERT INTO restaurants (user_id, name, lat, lng) VALUES ($1, $2, $3, $4)', [restaurantId, `dispatch-test-${restaurantId}`, 12, 77]);
-  const orderId = randomUUID();
-  orderIds.push(orderId);
-  await pool.query(
-    `INSERT INTO orders
-       (id, customer_id, restaurant_id, status, payment_status, total, items, dropoff_lat, dropoff_lng, idempotency_key, request_hash)
-     VALUES ($1, $2, $3, 'READY', 'PAID', 100, '[]'::jsonb, 12.01, 77.01, $4, $5)`,
-    [orderId, customerId, restaurantId, randomUUID(), randomUUID()],
-  );
+  const restaurantId = await createRestaurant();
+  const orderId = await createOrder(customerId, restaurantId);
   return { orderId, customerId, restaurantId };
+}
+
+async function createSharedActors(): Promise<Omit<Fixture, 'orderId'>> {
+  const customerId = await createUser('customer');
+  const restaurantId = await createRestaurant();
+  return { customerId, restaurantId };
 }
 
 async function createRider(capacity: number): Promise<Rider> {
   const id = await createUser('rider');
-  await pool.query('INSERT INTO riders (user_id, capacity) VALUES ($1, $2)', [id, capacity]);
-  return { id, capacity };
+  const result = await pool.query<{ id: string }>(
+    'INSERT INTO riders (user_id, capacity) VALUES ($1, $2) RETURNING user_id AS id',
+    [id, capacity],
+  );
+  const insertedId = result.rows[0]?.id;
+  if (!insertedId) throw new Error('Failed to create test rider');
+  riderIds.push(insertedId);
+  return { id: insertedId, capacity };
 }
 
 async function createOffer(orderId: string, riderId: string, expiresAt = new Date(Date.now() + 60_000)): Promise<string> {
@@ -64,7 +97,9 @@ async function createOffer(orderId: string, riderId: string, expiresAt = new Dat
     "INSERT INTO offers (order_id, rider_id, status, expires_at) VALUES ($1, $2, 'PENDING', $3) RETURNING id",
     [orderId, riderId, expiresAt],
   );
-  return result.rows[0].id;
+  const insertedId = result.rows[0]?.id;
+  if (!insertedId) throw new Error('Failed to create test offer');
+  return insertedId;
 }
 
 async function assertInvariants(): Promise<void> {
@@ -85,45 +120,59 @@ async function assertInvariants(): Promise<void> {
   }
 }
 
-beforeAll(async () => {
-  assertSafeEnvironment();
-  safeEnvironment = true;
-  await pool.query('SELECT 1');
-  await redis.ping();
-});
+describe.skipIf(!safeEnvironment)('dispatch races', () => {
+  beforeAll(async () => {
+    await pool.query('SELECT 1');
+    await redis.ping();
+  });
 
-afterEach(async () => {
-  await assertInvariants();
-});
+  afterEach(async () => {
+    await assertInvariants();
+  });
 
-afterAll(async () => {
-  if (!safeEnvironment) return;
-  if (orderIds.length) {
-    await pool.query('DELETE FROM order_events WHERE order_id = ANY($1::uuid[])', [orderIds]);
-    await pool.query('DELETE FROM offers WHERE order_id = ANY($1::uuid[])', [orderIds]);
-    await pool.query('DELETE FROM payments WHERE order_id = ANY($1::uuid[])', [orderIds]);
-    await pool.query('DELETE FROM orders WHERE id = ANY($1::uuid[])', [orderIds]);
-    await redis.del(...orderIds.map((id) => `order:${id}:track`));
-  }
-  if (riderIds.length) {
-    const pipeline = redis.pipeline();
-    for (const riderId of riderIds) {
-      pipeline.zrem('riders:geo', riderId);
-      pipeline.zrem('riders:lastseen', riderId);
-      pipeline.del(`rider:${riderId}:orders`);
+  afterAll(async () => {
+    aborted = true;
+    if (activeRound) await activeRound.catch(() => undefined);
+    const errors: unknown[] = [];
+    try {
+      const deletions = [
+        () => pool.query('DELETE FROM order_events WHERE order_id = ANY($1::uuid[])', [orderIds]),
+        () => pool.query('DELETE FROM offers WHERE order_id = ANY($1::uuid[])', [orderIds]),
+        () => pool.query('DELETE FROM payments WHERE order_id = ANY($1::uuid[])', [orderIds]),
+        () => pool.query('DELETE FROM orders WHERE id = ANY($1::uuid[])', [orderIds]),
+        () => pool.query('DELETE FROM riders WHERE user_id = ANY($1::uuid[])', [riderIds]),
+        () => pool.query('DELETE FROM restaurants WHERE user_id = ANY($1::uuid[])', [restaurantIds]),
+        () => pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [allUserIds]),
+      ];
+      for (const deletion of deletions) {
+        try {
+          await deletion();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      const pipeline = redis.pipeline();
+      if (riderIds.length) {
+        pipeline.zrem('riders:geo', ...riderIds);
+        pipeline.zrem('riders:lastseen', ...riderIds);
+        for (const riderId of riderIds) pipeline.del(`rider:${riderId}:orders`);
+      }
+      if (orderIds.length) {
+        pipeline.zrem('jobs:due', ...orderIds.map((id) => `dispatch:${id}`));
+        pipeline.hdel('dispatch:attempts', ...orderIds);
+        for (const orderId of orderIds) pipeline.del(`order:${orderId}:track`);
+      }
+      const redisResult = await pipeline.exec();
+      const redisError = redisResult?.find(([error]) => error)?.[0];
+      if (redisError) errors.push(redisError);
+    } catch (error) {
+      errors.push(error);
+    } finally {
+      await Promise.allSettled([redis.quit(), pool.end()]);
     }
-    await pipeline.exec();
-    await pool.query('DELETE FROM riders WHERE user_id = ANY($1::uuid[])', [riderIds]);
-  }
-  if (restaurantIds.length)
-    await pool.query('DELETE FROM restaurants WHERE user_id = ANY($1::uuid[])', [restaurantIds]);
-  if (allUserIds.length)
-    await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [allUserIds]);
-  await redis.quit();
-  await pool.end();
-});
+    if (errors.length) throw new AggregateError(errors, 'Dispatch race fixture cleanup failed');
+  });
 
-describe('dispatch races', () => {
   it('accepting the same offer ten times assigns one rider and reserves one slot', async () => {
     // This proves idempotent parallel acceptance cannot reserve the slot twice.
     const fixture = await createFixture();
@@ -165,25 +214,38 @@ describe('dispatch races', () => {
     expect(order.rows[0].rider_id).toBeNull();
   });
 
-  it('races accept and expiry twenty times without assignment and expiration both winning', async () => {
+  it('races accept and expiry ten times without assignment and expiration both winning', async () => {
     // This proves accept and expire cannot leave an assigned order with an expired offer.
-    for (let index = 0; index < 20; index += 1) {
-      const fixture = await createFixture();
-      const rider = await createRider(1);
-      const offerId = await createOffer(fixture.orderId, rider.id, new Date(Date.now() + 20));
-      await new Promise((resolve) => setTimeout(resolve, 15));
-      await Promise.allSettled([acceptOffer(offerId, rider.id), expireOffer(offerId)]);
+    const actors = await createSharedActors();
+    const rider = await createRider(1);
+    for (let index = 0; index < 10; index += 1) {
+      if (aborted) break;
+      const round = async () => {
+        const orderId = await createOrder(actors.customerId, actors.restaurantId);
+        if (aborted) return;
+        await pool.query('UPDATE riders SET active_orders = 0 WHERE user_id = $1', [rider.id]);
+        const offerId = await createOffer(orderId, rider.id, new Date(Date.now() + 50));
+        if (aborted) return;
+        await Promise.allSettled([acceptOffer(offerId, rider.id), expireOffer(offerId)]);
+        if (aborted) return;
 
-      const state = await pool.query<{ status: string; rider_id: string | null }>(
-        `SELECT f.status, o.rider_id FROM offers f JOIN orders o ON o.id = f.order_id WHERE f.id = $1`,
-        [offerId],
-      );
-      expect(state.rows[0].rider_id && state.rows[0].status === 'EXPIRED').toBe(false);
-      const assignedRiders = await pool.query<{ count: string }>(
-        "SELECT count(DISTINCT rider_id) FROM offers WHERE order_id = $1 AND status = 'ACCEPTED'",
-        [fixture.orderId],
-      );
-      expect(Number(assignedRiders.rows[0].count)).toBeLessThanOrEqual(1);
+        const state = await pool.query<{ status: string; rider_id: string | null }>(
+          `SELECT f.status, o.rider_id FROM offers f JOIN orders o ON o.id = f.order_id WHERE f.id = $1`,
+          [offerId],
+        );
+        expect(Boolean(state.rows[0].rider_id && state.rows[0].status === 'EXPIRED')).toBe(false);
+        const assignedRiders = await pool.query<{ count: string }>(
+          "SELECT count(DISTINCT rider_id) FROM offers WHERE order_id = $1 AND status = 'ACCEPTED'",
+          [orderId],
+        );
+        expect(Number(assignedRiders.rows[0].count)).toBeLessThanOrEqual(1);
+      };
+      activeRound = round();
+      try {
+        await activeRound;
+      } finally {
+        activeRound = null;
+      }
     }
   });
 

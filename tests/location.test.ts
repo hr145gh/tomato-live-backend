@@ -4,8 +4,14 @@ import { redis } from '../src/lib/redis.js';
 import { getNearestOnlineRiders } from '../src/modules/riders/location.js';
 
 const riderIds = [randomUUID(), randomUUID(), randomUUID()];
+const redisUrl = process.env.REDIS_URL ?? '';
+const safeEnvironment = process.env.ALLOW_DESTRUCTIVE === 'true' &&
+  (redisUrl.includes('localhost') || redisUrl.includes('127.0.0.1'));
 
-describe('getNearestOnlineRiders', () => {
+if (!safeEnvironment)
+  console.info('Location tests skipped; set ALLOW_DESTRUCTIVE=true and use localhost Redis (pnpm test:integration) to enable.');
+
+describe.skipIf(!safeEnvironment)('getNearestOnlineRiders', () => {
   afterAll(async () => {
     const pipeline = redis.pipeline();
     for (const riderId of riderIds) {

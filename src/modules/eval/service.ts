@@ -1,11 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { withTransaction } from '../../lib/db.js';
 import { redis } from '../../lib/redis.js';
-import { createToken } from '../auth/service.js';
+import { createToken, type Role } from '../auth/service.js';
 import type { z } from 'zod';
 import type { actorsRequestSchema } from './schema.js';
 
 type ActorsRequest = z.infer<typeof actorsRequestSchema>;
-type Actor = { id: string; token: string };
+type Actor = { id: string; role: Role; name: string; token: string };
 
 function nearbyPoint(
   lat: number,
@@ -22,53 +23,75 @@ function nearbyPoint(
   };
 }
 
-async function createUsers(
+function makeActors(
   count: number,
   role: 'rider' | 'restaurant' | 'customer',
-  input: ActorsRequest,
-): Promise<Actor[]> {
-  return withTransaction(async (client) => {
-    const actors: Actor[] = [];
-    for (let index = 0; index < count; index += 1) {
-      const user = await client.query<{ id: string }>(
-        'INSERT INTO users (role, name) VALUES ($1, $2) RETURNING id',
-        [role, `eval-${role}-${index + 1}`],
-      );
-      const id = user.rows[0].id;
-      if (role === 'rider')
-        await client.query(
-          'INSERT INTO riders (user_id, capacity) VALUES ($1, $2)',
-          [id, input.rider_capacity],
-        );
-      if (role === 'restaurant') {
-        const point = nearbyPoint(input.near.lat, input.near.lng, 1.5);
-        await client.query(
-          'INSERT INTO restaurants (user_id, name, lat, lng) VALUES ($1, $2, $3, $4)',
-          [id, `eval-restaurant-${index + 1}`, point.lat, point.lng],
-        );
-      }
-      actors.push({ id, token: await createToken(id, role) });
-    }
-    return actors;
-  });
+): Actor[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: randomUUID(),
+    role,
+    name: `eval-${role}-${index + 1}`,
+    token: '',
+  }));
 }
 
 export async function createActors(input: ActorsRequest) {
-  const riders = await createUsers(input.riders, 'rider', input);
-  const restaurants = await createUsers(input.restaurants, 'restaurant', input);
-  const customers = await createUsers(input.customers, 'customer', input);
-  const now = Date.now();
-  for (const rider of riders) {
-    const point = nearbyPoint(input.near.lat, input.near.lng, 2);
-    await redis.geoadd('riders:geo', point.lng, point.lat, rider.id);
-    await redis.set(`riders:lastseen:${rider.id}`, String(now));
+  const riders = makeActors(input.riders, 'rider');
+  const restaurants = makeActors(input.restaurants, 'restaurant').map((actor) => ({
+    ...actor,
+    point: nearbyPoint(input.near.lat, input.near.lng, 1.5),
+  }));
+  const customers = makeActors(input.customers, 'customer');
+  const allActors = [...riders, ...restaurants, ...customers];
+  const tokens = await Promise.all(allActors.map((actor) => createToken(actor.id, actor.role)));
+  allActors.forEach((actor, index) => {
+    actor.token = tokens[index];
+  });
+
+  await withTransaction(async (client) => {
+    const users = [...riders, ...restaurants, ...customers];
+    // Batching inserts keeps large evaluation requests from paying per-row database round trips.
+    await client.query(
+      `INSERT INTO users (id, role, name)
+       SELECT * FROM unnest($1::uuid[], $2::text[], $3::text[]) AS input(id, role, name)`,
+      [users.map((actor) => actor.id), users.map((actor) => actor.role), users.map((actor) => actor.name)],
+    );
+    if (riders.length)
+      await client.query(
+        `INSERT INTO riders (user_id, capacity)
+         SELECT * FROM unnest($1::uuid[], $2::integer[]) AS input(user_id, capacity)`,
+        [riders.map((rider) => rider.id), riders.map(() => input.rider_capacity)],
+      );
+    if (restaurants.length)
+      await client.query(
+        `INSERT INTO restaurants (user_id, name, lat, lng)
+         SELECT * FROM unnest($1::uuid[], $2::text[], $3::double precision[], $4::double precision[])
+         AS input(user_id, name, lat, lng)`,
+        [
+          restaurants.map((restaurant) => restaurant.id),
+          restaurants.map((restaurant) => restaurant.name),
+          restaurants.map((restaurant) => restaurant.point.lat),
+          restaurants.map((restaurant) => restaurant.point.lng),
+        ],
+      );
+  });
+
+  if (riders.length) {
+    const now = Math.floor(Date.now() / 1000);
+    const locations = riders.flatMap((rider) => {
+      const point = nearbyPoint(input.near.lat, input.near.lng, 2);
+      return [point.lng, point.lat, rider.id];
+    });
+    const lastSeen = riders.flatMap((rider) => [now, rider.id]);
+    const pipeline = redis.pipeline();
+    pipeline.geoadd('riders:geo', ...locations);
+    pipeline.zadd('riders:lastseen', ...lastSeen);
+    await pipeline.exec();
   }
+
   return {
-    riders: riders.map((rider) => ({
-      ...rider,
-      capacity: input.rider_capacity,
-    })),
-    restaurants,
-    customers,
+    riders: riders.map((rider) => ({ id: rider.id, token: rider.token, capacity: input.rider_capacity })),
+    restaurants: restaurants.map(({ id, token }) => ({ id, token })),
+    customers: customers.map(({ id, token }) => ({ id, token })),
   };
 }
