@@ -6,6 +6,7 @@ import { releaseRiderSlot, removeRiderOrderTracking } from '../dispatch/service.
 import { enqueueDispatch } from '../dispatch/queue.js';
 import {
   getIdempotentOrder,
+  getOrderById,
   getRestaurantLocation,
   getOrder,
   insertOrder,
@@ -81,7 +82,7 @@ export async function createOrder(
 }
 
 export async function readOrder(id: string, actor: Actor) {
-  const order = await withTransaction((client) => getOrder(client, id));
+  const order = await getOrderById(id);
   if (!order) throw new AppError('NOT_FOUND', 'Order not found', 404);
   const allowed =
     actor.role === 'admin' ||

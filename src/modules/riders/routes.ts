@@ -6,7 +6,7 @@ import { requireAuth, type AuthVariables } from '../auth/middleware.js';
 import { listPendingOffers, updateRiderLocation } from './service.js';
 import { locationSchema, offersSchema } from './schema.js';
 import { acceptOffer, addAcceptedOrderTracking } from '../dispatch/service.js';
-import { triggerDrain } from '../dispatch/queue.js';
+import { triggerDrainForRider } from '../dispatch/queue.js';
 import { serializeOrder } from '../orders/service.js';
 
 const idParams = { params: z.object({ id: z.uuid() }) };
@@ -39,7 +39,7 @@ riderRoutes.openapi(offersRoute, async (context) => {
   const auth = context.get('auth');
   if (auth.role !== 'rider' || auth.sub !== context.req.valid('param').id)
     throw new AppError('FORBIDDEN', 'Rider access required', 403);
-  triggerDrain();
+  triggerDrainForRider();
   return context.json({ offers: await listPendingOffers(auth.sub) }, 200);
 });
 riderRoutes.openapi(acceptRoute, async (context) => {

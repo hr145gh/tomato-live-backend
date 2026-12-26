@@ -1,3 +1,4 @@
+import { pool } from '../../lib/db.js';
 import type { PoolClient } from 'pg';
 
 export type OrderRow = {
@@ -76,6 +77,14 @@ export async function getOrder(
   id: string,
 ): Promise<OrderRow | null> {
   const result = await client.query<OrderRow>(
+    'SELECT * FROM orders WHERE id = $1',
+    [id],
+  );
+  return result.rows[0] ?? null;
+}
+
+export async function getOrderById(id: string): Promise<OrderRow | null> {
+  const result = await pool.query<OrderRow>(
     'SELECT * FROM orders WHERE id = $1',
     [id],
   );

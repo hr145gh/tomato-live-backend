@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { DISPATCH_CANDIDATE_LIMIT, DISPATCH_MAX_AGE_SECONDS, DISPATCH_RADIUS_KM, OFFER_TTL_SECONDS } from '../../config.js';
 import { withTransaction } from '../../lib/db.js';
+import { pool } from '../../lib/db.js';
 import { AppError } from '../../lib/errors.js';
 import { redis } from '../../lib/redis.js';
 import { getNearestOnlineRiders } from '../riders/location.js';
@@ -99,14 +100,14 @@ export async function reapExpiredOffers(): Promise<void> {
 
 export async function sweepUndispatchedOrders(): Promise<void> {
   // The safety net must not restart stale or exhausted dispatch attempts.
-  const result = await withTransaction((client) => client.query<{ id: string }>(
+  const result = await pool.query<{ id: string }>(
     `SELECT o.id FROM orders o WHERE o.status = 'READY' AND o.rider_id IS NULL
        AND o.updated_at < now() - interval '10 seconds'
        AND o.updated_at >= now() - ($1 * interval '1 second')
        AND NOT EXISTS (SELECT 1 FROM offers f WHERE f.order_id = o.id AND f.status = 'PENDING')
        AND NOT EXISTS (SELECT 1 FROM order_events e WHERE e.order_id = o.id AND e.type = 'DISPATCH_GAVE_UP')
      ORDER BY o.updated_at LIMIT 50`, [DISPATCH_MAX_AGE_SECONDS],
-  ));
+  );
   for (const order of result.rows) await enqueueDispatch(order.id);
 }
 

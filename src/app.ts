@@ -1,6 +1,7 @@
 import { swaggerUI } from '@hono/swagger-ui';
 import { errorHandler } from './lib/errors.js';
 import { createRouter } from './lib/router.js';
+import { timingMiddleware } from './lib/timing.js';
 import { evalRoutes } from './modules/eval/routes.js';
 import { orderRoutes } from './modules/orders/routes.js';
 import { paymentRoutes } from './modules/payments/routes.js';
@@ -9,6 +10,7 @@ import { trackingRoutes } from './modules/tracking/routes.js';
 import { supportRoutes } from './modules/support/routes.js';
 
 export const app = createRouter();
+app.use('*', timingMiddleware);
 app.onError(errorHandler);
 app.get('/api/health', (context) => context.json({ status: 'ok' }));
 app.route('/', evalRoutes);

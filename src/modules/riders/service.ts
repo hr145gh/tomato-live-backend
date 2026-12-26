@@ -1,6 +1,6 @@
 import { redis } from '../../lib/redis.js';
 import { getPendingOffers } from './repository.js';
-import { triggerDrain } from '../dispatch/queue.js';
+import { triggerDrainForRider } from '../dispatch/queue.js';
 
 export async function updateRiderLocation(riderId: string, point: { lat: number; lng: number }): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
@@ -16,7 +16,7 @@ export async function updateRiderLocation(riderId: string, point: { lat: number;
     });
   }
   await pipeline.exec();
-  triggerDrain();
+  triggerDrainForRider();
 }
 
 export function listPendingOffers(riderId: string) {

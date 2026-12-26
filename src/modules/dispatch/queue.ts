@@ -3,6 +3,7 @@ import { redis } from '../../lib/redis.js';
 import { dispatchOrder, expireOffer, reapExpiredOffers, sweepUndispatchedOrders } from './service.js';
 
 const JOBS_KEY = 'jobs:due';
+let lastDrainStartedAt = 0;
 
 async function enqueue(kind: 'dispatch' | 'expire', id: string, delaySeconds: number): Promise<void> {
   await redis.zadd(JOBS_KEY, 'NX', Date.now() + delaySeconds * 1000, `${kind}:${id}`);
@@ -41,6 +42,17 @@ async function runSafetyNets(): Promise<void> {
 }
 
 export function triggerDrain(): void {
+  lastDrainStartedAt = Date.now();
+  runDrain();
+}
+
+export function triggerDrainForRider(): void {
+  if (Date.now() - lastDrainStartedAt < 500) return;
+  lastDrainStartedAt = Date.now();
+  runDrain();
+}
+
+function runDrain(): void {
   waitUntil(processDueJobs().catch((error: unknown) => {
     console.error('Dispatch queue drain failed', error);
   }));
